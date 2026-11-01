@@ -1,0 +1,158 @@
+import pandas as pd
+import yfinance as yf
+
+
+def analyze_stock(ticker_symbol):
+  print(f"\n==============================================")
+  print(f" 正在分析目标公司: {ticker_symbol.upper()}")
+  print(f"==============================================")
+
+  try:
+    stock = yf.Ticker(ticker_symbol)
+
+    # 1. 获取基本面价格与估值数据
+    info = stock.info
+    current_price = info.get("currentPrice", info.get("regularMarketPrice"))
+    pbr = info.get("priceToBook")
+    company_name = info.get("longName", ticker_symbol)
+
+    print(f"公司名称: {company_name}")
+    print(f"当前股价: {current_price}")
+    print(f"市净率 (PBR): {pbr}")
+
+    # 2. 获取资产负债表（取最近一个财年/季度数据）
+    bs = stock.balance_sheet
+    if bs.empty:
+      print("❌ 错误：无法获取该公司的资产负债表数据。")
+      return
+
+    # 获取最新一期的财报列
+    latest_bs = bs.iloc[:, 0]
+
+    # 辅助函数：安全提取财报字段（兼容不同财报的字段命名差异）
+    def get_field(names):
+      for name in names:
+        if name in latest_bs.index:
+          return latest_bs[name]
+      return 0.0
+
+    total_assets = get_field(["Total Assets", "TotalAssets"])
+    total_liab = get_field(
+        ["Total Liabilities Net Minority Interest", "Total Liabilities"]
+    )
+    # 股东权益（自己资本）
+    equity = get_field([
+        "Stockholders Equity",
+        "Common Stock Equity",
+        "Total Stockholder Equity",
+    ])
+    current_assets = get_field(
+        ["Total Current Assets", "CurrentAssets"]
+    )
+    current_liab = get_field(
+        ["Total Current Liabilities", "CurrentLiabilities"]
+    )
+    inventory = get_field(["Inventory", "Inventories"])
+    fixed_assets = get_field([
+        "Net PPE",
+        "Property Plant And Equipment",
+        "Properties",
+        "Fixed Assets",
+    ])
+    long_term_debt = get_field([
+        "Long Term Debt",
+        "Long Term Debt And Capital Lease Obligation",
+    ])
+
+    if total_assets == 0 or equity == 0:
+      print(
+          "⚠️ 警告：部分核心财务字段缺失，计算结果可能不准确，请参考原始报表"
+      )
+
+    print(f"\n--- 财务核心数据摘要 ---")
+    print(f"总资产: {total_assets:,.0f}")
+    print(f"股东权益 (自己资本): {equity:,.0f}")
+    print(f"流动资产: {current_assets:,.0f} | 流动负债: {current_liab:,.0f}")
+    print(f"固定资产: {fixed_assets:,.0f} | 长期负债: {long_term_debt:,.0f}")
+
+    print(f"\n================ 🤖 智能筛选闯关结果 ================")
+
+    # ----------------- 第一关：自己资本比率 -----------------
+    equity_ratio = (equity / total_assets) * 100 if total_assets > 0 else 0
+    print(
+        f"【第一关】自己资本比率: {equity_ratio:.2f}% (安全线: 建议 >="
+        " 20%~30%，低于 10% 极度危险)"
+    )
+    if equity_ratio < 10:
+      print("  🛑 结果: 淘汰！杠杆加太高，公司债务过重，随时有破产风险！")
+      return
+    else:
+      print("  ✅ 通过！财务结构稳健，进入下一关。")
+
+    # ----------------- 第二关：短期偿债能力 -----------------
+    current_ratio = (
+        (current_assets / current_liab) * 100 if current_liab > 0 else 0
+    )
+    quick_ratio = (
+        ((current_assets - inventory) / current_liab) * 100
+        if current_liab > 0
+        else 0
+    )
+    print(f"【第二关】流动比率: {current_ratio:.2f}%")
+    print(
+        f"【第二关】速动比率 (当座比例): {quick_ratio:.2f}% (安全线: 建议 >"
+        " 100%)"
+    )
+    if current_ratio < 100 or quick_ratio < 100:
+      print(
+          "  ⚠️ 警告: 短期现金可能周转不灵，短期还债有压力（存货变现慢或流动资产不足）。"
+      )
+    else:
+      print("  ✅ 通过！短期资金充裕，手头宽裕。")
+
+    # ----------------- 第三关：长期资金结构 -----------------
+    long_term_capital = equity + long_term_debt
+    fixed_suitability = (
+        (fixed_assets / long_term_capital) * 100
+        if long_term_capital > 0
+        else 999
+    )
+    print(
+        f"【第三关】固定长期适合率: {fixed_suitability:.2f}% (安全线: 必须 <="
+        " 100%)"
+    )
+    if fixed_suitability > 100:
+      print("  ⚠️ 警告: 长期资产超出了长期资金，公司可能挪用了短期借款来买设备！")
+    else:
+      print("  ✅ 通过！长期资产完全由长期稳定资金支撑，完美。")
+
+    # ----------------- 第四关：估值与捡漏判断 -----------------
+    print(f"\n【第四关】市场估值判断 (PBR): {pbr}")
+    if pbr is None:
+      print("  ℹ️ 提示: 未能获取到实时的 PBR 数据。")
+    elif pbr < 1:
+      print(
+          "  🔍 【发现破净股 (PBR < 1)】：触发捡漏条件！但必须人工甄别："
+      )
+      print(
+          "     - 检查它是否是连续多年亏损的‘价值陷阱’（如果是，坚决不买）"
+      )
+      print("     - 检查它账面是否有大量现金/安全资产或行业周期是否见底")
+    else:
+      print(
+          f"  ℹ️ PBR 正常 ({pbr:.2f} > 1)，属于常规市价，按基本面好坏自行判断。"
+      )
+
+    print(f"\n==============================================")
+    print( f"🏁 综合评估完成：该公司通过了核心财务稳健性测试！" )
+    print(f"==============================================")
+
+  except Exception as e:
+    print(f"❌ 运行出错，请检查股票代码或网络连接: {e}")
+
+
+# --- 测试运行 ---
+# 你可以在这里输入你想测试的股票代码（例如：苹果 AAPL，微软 MSFT，或者丰田 7203.T 等）
+if __name__ == "__main__":
+  # 以苹果公司 (AAPL) 为例
+  analyze_stock("6758.T")

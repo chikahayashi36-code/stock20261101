@@ -1,0 +1,119 @@
+import pandas as pd
+import yfinance as yf
+
+
+def analyze_multi_year_trend(ticker_symbol):
+  print(f"\n==============================================")
+  print(f" 正在分析多年度财报趋势: {ticker_symbol.upper()}")
+  print(f"==============================================")
+
+  try:
+    stock = yf.Ticker(ticker_symbol)
+    info = stock.info
+    company_name = info.get("longName", ticker_symbol)
+    current_price = info.get("currentPrice", info.get("regularMarketPrice"))
+    pbr = info.get("priceToBook")
+
+    print(f"公司名称: {company_name}")
+    print(f"当前股价: {current_price} | 市净率 (PBR): {pbr}\n")
+
+    # 获取年报资产负债表
+    bs = stock.balance_sheet
+    if bs.empty:
+      print("❌ 错误：无法获取该公司的资产负债表数据。")
+      return
+
+    total_cols = bs.shape[1]
+    print(f"📊 成功获取到该公司的历史财报数据共计 {total_cols} 个年度。")
+
+    # 如果上市时间不足两年（即列数少于2个年度）
+    if total_cols < 2:
+      print(
+          "⚠️ 提示：该公司的上市历史或财报数据少于两年，程序已自动为你提取现有的"
+          f" {total_cols} 期数据！"
+      )
+
+    history_data = []
+
+    # 循环遍历所有可用的年度列（yfinance 的列默认按时间从近到远排序）
+    for i in range(total_cols):
+      col_data = bs.iloc[:, i]
+      date_str = bs.columns[i].strftime("%Y-%m-%d")
+
+      # 辅助函数：安全提取字段
+      def get_val(names):
+        for name in names:
+          if name in col_data.index:
+            return col_data[name]
+        return 0.0
+
+      total_assets = get_val(["Total Assets", "TotalAssets"])
+      equity = get_val([
+          "Stockholders Equity",
+          "Common Stock Equity",
+          "Total Stockholder Equity",
+      ])
+      curr_assets = get_val(["Total Current Assets", "CurrentAssets"])
+      curr_liab = get_val(
+          ["Total Current Liabilities", "CurrentLiabilities"]
+      )
+      inventory = get_val(["Inventory", "Inventories"])
+      fixed = get_val([
+          "Net PPE",
+          "Property Plant And Equipment",
+          "Properties",
+          "Fixed Assets",
+      ])
+      lt_debt = get_val([
+          "Long Term Debt",
+          "Long Term Debt And Capital Lease Obligation",
+      ])
+
+      # 计算核心指标
+      eq_ratio = (equity / total_assets) * 100 if total_assets > 0 else 0
+      curr_ratio = (curr_assets / curr_liab) * 100 if curr_liab > 0 else 0
+      quick_ratio = (
+          ((curr_assets - inventory) / curr_liab) * 100
+          if curr_liab > 0
+          else 0
+      )
+      lt_cap = equity + lt_debt
+      fixed_suit = (fixed / lt_cap) * 100 if lt_cap > 0 else 999
+
+      # 存入列表
+      history_data.append({
+          "财报日期": date_str,
+          "自己资本比率(%)": round(eq_ratio, 2),
+          "流动比率(%)": round(curr_ratio, 2),
+          "速动比率(%)": round(quick_ratio, 2),
+          "固定长期适合率(%)": round(fixed_suit, 2),
+      })
+
+    # 将所有年度数据转换为美观的表格展示
+    df_result = pd.DataFrame(history_data)
+    print("\n================ 📈 多年度财报核心指标演变表 ================")
+    print(df_result.to_string(index=False))
+    print("============================================================")
+
+    # 长期趋势智能诊断（对比最新一年和最旧一年）
+    if total_cols >= 2:
+      latest_eq = df_result.iloc[0]["自己资本比率(%)"]
+      oldest_eq = df_result.iloc[-1]["自己资本比率(%)"]
+
+      print("\n🤖 长期趋势智能总结：")
+      if latest_eq > oldest_eq:
+        print(
+            "🌟 跨期来看：自己资本比率稳步提升，公司在不断积累财富，抗风险能力在【变强】！"
+        )
+      else:
+        print(
+            "⚠️ 跨期来看：自己资本比率有所下降，公司债务或杠杆在增加，财务结构需保持警惕。"
+        )
+
+  except Exception as e:
+    print(f"❌ 运行出错: {e}")
+
+# --- 测试运行 ---
+if __name__ == "__main__":
+  # 测试日股：JX Advanced Metals Corporation("5016.T")
+  analyze_multi_year_trend("5016.T")
