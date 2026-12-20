@@ -1,3 +1,5 @@
+# 385行 改股票代码
+
 from datetime import date, timedelta
 from typing import Any, Callable, Dict, List
 
@@ -382,4 +384,4 @@ def run_multi_book_loop(ticker_symbol: str = "290A.T") -> List[Dict[str, str]]:
 
 
 if __name__ == "__main__":
-  run_multi_book_loop("5016.T")
+  run_multi_book_loop("9514.T")

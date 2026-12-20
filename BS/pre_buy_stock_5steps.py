@@ -1,3 +1,5 @@
+# 21行 326行 改股票代码
+
 from dataclasses import dataclass
 import math
 from typing import Dict, List, Optional
@@ -16,12 +18,8 @@ class BuyPlanConfig:
 
 
 DEFAULT_WATCHLIST = [
-    {"ticker": "2914.T", "name": "JT", "sector": "食品/烟草", "theme": "高股息/内需防御"},
-    {"ticker": "6758.T", "name": "索尼", "sector": "消费电子", "theme": "娱乐内容+传感器"},
-    {"ticker": "8035.T", "name": "东京电子", "sector": "半导体设备", "theme": "晶圆制造设备/周期"},
-    {"ticker": "6146.T", "name": "DISCO", "sector": "半导体设备", "theme": "切割研磨设备/周期"},
-    {"ticker": "5016.T", "name": "JX金属", "sector": "非铁金属", "theme": "溅射靶材/有色金属"},
-    {"ticker": "5801.T", "name": "古河电工", "sector": "非铁金属", "theme": "光通信/电力线缆"},
+#     {"ticker": "9514.T"},
+    {"ticker": "9514.T", "name": "索尼", "sector": "消费电子", "theme": "娱乐内容+传感器"},
 ]
 
 
@@ -323,4 +321,4 @@ if __name__ == "__main__":
     )
 
     # 第二步 ~ 第五步：对目标股票做买入前评估（可改为 "5464.T"、"2914.T"、"5016.T" 等）
-    analyze_pre_buy_stock("5464.T", plan_config)
+    analyze_pre_buy_stock("9514.T", plan_config)

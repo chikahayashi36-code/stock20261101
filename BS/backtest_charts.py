@@ -10,8 +10,17 @@
         1) 不再满足「5日线 > 20日线 > 75日线」（任何一条线的顺序被打破）
         2) 单日跌幅：当天收盘价较前一天收盘价下跌 >= DAILY_DROP（默认6%）
 
+读取 stocklist 表 A 列的股票代码，下载最近 10 年的日线收盘价（不足 10 年则有多少取多少），
+画出：上方【收盘价 + 快均线 + 慢均线】、下方【对应当日成交量柱状图】，每只股票保存一张 PNG 到指定文件夹。
+日股量化回测 + 新 Excel 报表统一导出 + 量价均线走势图批量生成
+"""
+"""
+读取 stocklist 表 A 列的股票代码，下载最近 10 年的日线收盘价（不足 10 年则有多少取多少），
+画出：上方【收盘价 + 快均线 + 慢均线】、下方【对应当日成交量柱状图】，每只股票保存一张 PNG 到指定文件夹。
+日股量化回测 + 新 Excel 报表统一导出 + 量价均线走势图批量生成
 """
 
+from datetime import date
 from pathlib import Path
 import re
 import sys
@@ -25,27 +34,32 @@ import yfinance as yf
 # ==============================================================================
 STOCKLIST_BASENAME = "stocklist"          # 自动查找 stocklist.xlsx / .xls / .csv
 FALLBACK_TICKERS = [                    # 未找到表格时使用的默认代码列表（仅代码）
-    "6501", "6701", "6702", "6098", "4684",
-    "4733", "6954", "6506", "6861", "4307",
+    "7011",
 ]
 
 BACKTEST_YEARS = 5                      # 策略回测年数
 PLOT_YEARS = 10                         # 走势图回溯年数
 WARMUP_DAYS = 400                       # 计算长均线预热历史天数
 
-MA_FAST = 5                             # 快均线周期变量
+MA_FAST = 20                            # 快均线周期变量
 MA_SLOW = 200                           # 慢均线周期变量
+VOL_MA_PERIOD = 20                      # 成交量均线周期变量
 
 DAILY_DROP = 0.10                       # 单日跌幅止损阈值（相对前一日收盘价，0.10 = 10%）
 FEE = 0.0                               # 单边交易手续费率（如 0.001 = 0.1%）
 
+RUN_DATE = date.today().strftime("%Y%m%d")  # 今日日期（如 20261129；如需 2026-11-29 可改 "%Y-%m-%d"）
 EXCEL_PREFIX = "backtest_result"        # 导出新 Excel 的前缀名
-EXCEL_OUTPUT_FILE = f"{EXCEL_PREFIX}_MA{MA_FAST}_MA{MA_SLOW}.xlsx"
+EXCEL_OUTPUT_FILE = f"{EXCEL_PREFIX}_MA{MA_FAST}_MA{MA_SLOW}_{RUN_DATE}.xlsx"
 SHEET_SUMMARY = "策略汇总"                # Excel 汇总表 Sheet 名
 SHEET_TRADES = "交易明细"                 # Excel 明细表 Sheet 名
 
-CHARTS_DIR = Path("charts")             # 图片保存目录
+CHARTS_DIR = Path("chart-EMA20-EMA200卖出策略检验图")  # 图片保存目录
 CHART_DPI = 150                         # 图片分辨率
+FIG_SIZE = (13, 8)                      # 上下双图画布尺寸（宽, 高）
+HEIGHT_RATIOS = [3, 1]                  # 上方价格图与下方成交量图的高度比例
+VOL_BAR_WIDTH = 1.2                     # 成交量柱状图宽度（天）
+
 FONT_CANDIDATES = [                     # 中文字体回退列表
     "Microsoft YaHei",
     "SimHei",
@@ -196,33 +210,53 @@ def run_backtest_for_df(
   return pd.DataFrame(trades)
 
 
-def save_ma_chart(ticker: str, df_plot: pd.DataFrame) -> Path | None:
-  """绘制收盘价 + MA_FAST + MA_SLOW，并按【代码_MA_FAST_MA_SLOW.png】保存。"""
-  if df_plot is None or df_plot.empty:
+def save_ma_chart(
+    ticker: str, df_plot_full: pd.DataFrame, plot_cutoff: pd.Timestamp
+) -> Path | None:
+  """绘制上方【收盘价 + MA_FAST + MA_SLOW】、下方【当日成交量】，并按【代码_MA_FAST_MA_SLOW.png】保存。"""
+  if df_plot_full is None or df_plot_full.empty:
     print(f"[跳过画图] {ticker}: 无行情数据")
     return None
 
-  close = df_plot["Close"].dropna()
-  if close.empty:
+  df_clean = df_plot_full.dropna(subset=["Close"]).copy()
+  if df_clean.empty:
     print(f"[跳过画图] {ticker}: 收盘价为空")
     return None
 
-  ma_fast_series = close.rolling(MA_FAST).mean()
-  ma_slow_series = close.rolling(MA_SLOW).mean()
+  df_clean["MA_FAST_VAL"] = df_clean["Close"].rolling(MA_FAST).mean()
+  df_clean["MA_SLOW_VAL"] = df_clean["Close"].rolling(MA_SLOW).mean()
+  if "Volume" in df_clean.columns:
+    df_clean["VOL_MA_VAL"] = df_clean["Volume"].rolling(VOL_MA_PERIOD).mean()
+
+  df_win = df_clean[df_clean.index >= plot_cutoff].copy()
+  if df_win.empty:
+    df_win = df_clean.copy()
+
+  close = df_win["Close"]
+  ma_fast_series = df_win["MA_FAST_VAL"]
+  ma_slow_series = df_win["MA_SLOW_VAL"]
   years_avail = (close.index[-1] - close.index[0]).days / 365.25
 
-  fig, ax = plt.subplots(figsize=(13, 6))
-  ax.plot(
+  fig, (ax_price, ax_vol) = plt.subplots(
+      2,
+      1,
+      figsize=FIG_SIZE,
+      sharex=True,
+      gridspec_kw={"height_ratios": HEIGHT_RATIOS},
+  )
+
+  # --- 上图：收盘价与双均线 ---
+  ax_price.plot(
       close.index, close.values, color="#4a4a4a", linewidth=1.0, label="收盘价"
   )
-  ax.plot(
+  ax_price.plot(
       ma_fast_series.index,
       ma_fast_series.values,
       color="#e8590c",
       linewidth=1.1,
       label=f"{MA_FAST}日均线",
   )
-  ax.plot(
+  ax_price.plot(
       ma_slow_series.index,
       ma_slow_series.values,
       color="#1971c2",
@@ -235,15 +269,54 @@ def save_ma_chart(ticker: str, df_plot: pd.DataFrame) -> Path | None:
       if years_avail < PLOT_YEARS - 0.1
       else f"（近{PLOT_YEARS}年）"
   )
-  ax.set_title(f"{ticker}  {period_note}", fontsize=14)
-  ax.set_ylabel("价格（复权，当地货币）")
-  ax.grid(alpha=0.3)
-  ax.legend(loc="upper left")
+  ax_price.set_title(f"{ticker}  {period_note}", fontsize=14)
+  ax_price.set_ylabel("价格（复权，当地货币）")
+  ax_price.grid(alpha=0.3)
+  ax_price.legend(loc="upper left")
+
+  # --- 下图：对应当日成交量柱状图 ---
+  if "Volume" in df_win.columns and df_win["Volume"].notna().any():
+    vol = df_win["Volume"].fillna(0)
+    if "Open" in df_win.columns and df_win["Open"].notna().any():
+      is_up = df_win["Close"] >= df_win["Open"]
+    else:
+      is_up = df_win["Close"].diff().fillna(0) >= 0
+
+    bar_colors = ["#d9480f" if up else "#2b8a3e" for up in is_up]
+    ax_vol.bar(
+        vol.index,
+        vol.values,
+        color=bar_colors,
+        width=VOL_BAR_WIDTH,
+        alpha=0.75,
+        label="当日成交量",
+    )
+    if "VOL_MA_VAL" in df_win.columns:
+      ax_vol.plot(
+          df_win.index,
+          df_win["VOL_MA_VAL"].values,
+          color="#495057",
+          linewidth=1.0,
+          label=f"{VOL_MA_PERIOD}日均量",
+      )
+    ax_vol.set_ylabel("成交量")
+    ax_vol.grid(alpha=0.3)
+    ax_vol.legend(loc="upper left")
+  else:
+    ax_vol.text(
+        0.5,
+        0.5,
+        "无成交量数据",
+        transform=ax_vol.transAxes,
+        ha="center",
+        va="center",
+    )
+
   fig.tight_layout()
 
   CHARTS_DIR.mkdir(parents=True, exist_ok=True)
   ticker_safe = ticker.replace(".", "_")
-  out_path = CHARTS_DIR / f"{ticker_safe}_MA{MA_FAST}_MA{MA_SLOW}.png"
+  out_path = CHARTS_DIR / f"{ticker_safe}_MA{MA_FAST}_MA{MA_SLOW}_{RUN_DATE}.png"
   fig.savefig(out_path, dpi=CHART_DPI)
   plt.close(fig)
   print(f"[图表已保存] {out_path}")
@@ -277,6 +350,7 @@ def main() -> None:
   plot_download_start = end_ts - pd.DateOffset(
       years=PLOT_YEARS, days=WARMUP_DAYS
   )
+  plot_cutoff = end_ts - pd.DateOffset(years=PLOT_YEARS)
 
   summary_rows = []
   all_trades = []
@@ -344,11 +418,7 @@ def main() -> None:
     if df_plot_full is not None and not df_plot_full.empty:
       if isinstance(df_plot_full.columns, pd.MultiIndex):
         df_plot_full.columns = df_plot_full.columns.get_level_values(0)
-      plot_cutoff = end_ts - pd.DateOffset(years=PLOT_YEARS)
-      df_plot_window = df_plot_full[df_plot_full.index >= plot_cutoff].copy()
-      if df_plot_window.empty:
-        df_plot_window = df_plot_full.copy()
-      save_ma_chart(ticker, df_plot_window)
+      save_ma_chart(ticker, df_plot_full, plot_cutoff)
 
   summary_df = pd.DataFrame(summary_rows)
   trades_df = (
