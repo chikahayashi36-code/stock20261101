@@ -1,0 +1,47 @@
+import pandas as pd
+import plotly.express as px
+import yfinance as yf
+
+# 1. 定义日股核心标的与所属行业（示例代码）
+jp_stocks = {
+    "Ticker": ["5016.T", "2914.T", "8035.T", "6758.T", "5801.T", "6146.T"],
+    "Name": ["JX金属", "JT", "东京电子", "索尼", "古河电工", "DISCO"],
+    "Sector": ["非铁金属", "食品/烟草", "半导体设备", "消费电子", "非铁金属", "半导体设备"],
+}
+
+df = pd.DataFrame(jp_stocks)
+
+# 2. 批量拉取日股最新行情数据
+changes = []
+market_caps = []
+
+for ticker in df["Ticker"]:
+    stock = yf.Ticker(ticker)
+    info = stock.info
+    # 获取当日涨跌幅与市值
+    pct_change = (
+        info.get("regularMarketChangePercent", 0) * 100
+        if info.get("regularMarketChangePercent")
+        else 0
+    )
+    mc = info.get("marketCap", 1000000000)
+
+    changes.append(round(pct_change, 2))
+    market_caps.append(mc)
+
+df["Change_%"] = changes
+df["MarketCap"] = market_caps
+
+# 3. 绘制 Finviz 风格的板块热力图 (Treemap)
+fig = px.treemap(
+    df,
+    path=[px.Constant("TOPIX / 东证"), "Sector", "Name"],
+    values="MarketCap",
+    color="Change_%",
+    color_continuous_scale=["#ff3333", "#333333", "#33cc33"],  # 红跌绿涨或绿跌红涨
+    color_continuous_midpoint=0,
+    title="日股板块资金热力图 (Custom Finviz-like Map)",
+)
+
+fig.update_layout(margin=dict(t=50, l=25, r=25, b=25))
+fig.show()
